@@ -1,4 +1,4 @@
-﻿@using AIStoryBuilders.AI
+@using AIStoryBuilders.AI
 @using AIStoryBuilders.Model;
 @using AIStoryBuilders.Models;
 @using AIStoryBuilders.Services;
@@ -10,6 +10,8 @@
 @inject SettingsService SettingsService
 @inject IJSRuntime JSRuntime
 <h3>Settings</h3>
+<ErrorBoundary @ref="errorBoundary">
+<ChildContent>
 <RadzenRow AlignItems="AlignItems.Start" Wrap="FlexWrap.Wrap" Gap="1rem" Class="rz-p-sm-12">
     <RadzenColumn Size="8" SizeSM="4">
         <RadzenStack>
@@ -17,22 +19,57 @@
                 <RadzenDropDown Data=@colAITypes @bind-Value="@AIType" Style="width:300px" Change="@(args => ChangeAIType(args))" />
             </RadzenFormField>
             <RadzenFormField Text="ApiKey:" Variant="@variant">
-                <RadzenTextBox @bind-Value="@ApiKey" @onkeydown="APIKeyDetection" style="width:450px;" />
+                <RadzenTextBox Value="@ApiKey" Change="@OnApiKeyChanged" style="width:450px;" />
             </RadzenFormField>
-            @if (AIType == "OpenAI")
+            @if (AIType == AIProviderConfig.OpenAI && !colChatModelsAll.Any())
             {
-                <RadzenFormField Text="Default AI Model:" Variant="@variant">
-                    <RadzenDropDown Data=@colModels @bind-Value="@AIModel" Style="width:300px" />
+                <span style="font-size:12px; color:var(--rz-text-secondary-color, #888); margin-top:-6px;">Paste your API key to populate model lists</span>
+            }
+            @if (AIType == "OpenAI" || (AIProviderConfig.UsesCustomEndpoint(AIType) && AIType != AIProviderConfig.AzureOpenAI))
+            {
+                <RadzenFormField Text="@(AIType == "OpenAI" ? "Default AI Model:" : "AI Model:")" Variant="@variant">
+                    <div style="position:relative;">
+                        <input type="text" value="@AIModel"
+                               @onfocus="@(() => { showChatSuggestions = colChatModelsAll.Any(); filteredChatModels = FilterModels(colChatModelsAll, AIModel); })"
+                               @onblur="@OnChatModelBlur"
+                               @oninput="@OnChatModelInput"
+                               placeholder="@AIProviderConfig.GetExampleModelPlaceholder(AIType)"
+                               class="rz-textbox" style="width:450px;" />
+                        @if (showChatSuggestions && filteredChatModels.Any())
+                        {
+                            <div style="position:absolute; z-index:999; width:450px; max-height:250px; overflow-y:auto; background:var(--rz-base-background-color, #fff); border:1px solid var(--rz-border-color, #ccc); border-radius:4px; box-shadow:0 4px 12px rgba(0,0,0,0.15);">
+                                @foreach (var model in filteredChatModels.Take(50))
+                                {
+                                    <div @onmousedown="@(() => SelectChatModel(model))"
+                                         style="padding:6px 10px; cursor:pointer; font-size:13px; border-bottom:1px solid var(--rz-border-color, #eee);"
+                                         onmouseover="this.style.backgroundColor='var(--rz-secondary-lighter, #f0f0f0)'"
+                                         onmouseout="this.style.backgroundColor='transparent'">
+                                        <span>@model.ModelId</span>
+                                        @if (!string.IsNullOrEmpty(model.PricingDisplay))
+                                        {
+                                            <span style="float:right; color:var(--rz-text-secondary-color, #888); font-size:12px;">@model.PricingDisplay</span>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
                 </RadzenFormField>
-                <RadzenLabel Text="Note: GPT 3.5 is faster and cost less than GPT 4, but does not perform as well." style="font-size:x-small" />
+                @if (!string.IsNullOrEmpty(AIProviderConfig.GetModelsPageUrl(AIType)))
+                {
+                    <a href="@AIProviderConfig.GetModelsPageUrl(AIType)" target="_blank" style="font-size:12px; margin-top:-6px;">Browse available models</a>
+                }
+                @if (AIProviderConfig.UsesCustomEndpoint(AIType))
+                {
+                    <RadzenFormField Text="Endpoint:" Variant="@variant">
+                        <RadzenTextBox @bind-Value="@Endpoint" style="width:450px;" />
+                    </RadzenFormField>
+                }
             }
             else if (AIType == "Azure OpenAI")
             {
                 <RadzenFormField Text="Azure OpenAI Model Deployment Name:" Variant="@variant">
-                    <RadzenTextBox @bind-Value="@AIModel" style="width:450px;" />
-                </RadzenFormField>
-                <RadzenFormField Text="Azure OpenAI Embedding Model Deployment Name:" Variant="@variant">
-                    <RadzenTextBox @bind-Value="@AIEmbeddingModel" style="width:450px;" />
+                    <RadzenTextBox @bind-Value="@AIModel" Placeholder="e.g. gpt-4o, gpt-4o-mini" style="width:450px;" />
                 </RadzenFormField>
                 <RadzenFormField Text="Azure OpenAI Endpoint:" Variant="@variant">
                     <RadzenTextBox @bind-Value="@Endpoint" style="width:450px;" />
@@ -41,20 +78,44 @@
                     <RadzenTextBox @bind-Value="@ApiVersion" style="width:450px;" />
                 </RadzenFormField>
             }
-            @if (!IsSettingsEntered)
+            <RadzenFormField Text="Embedding Model:" Variant="@variant">
+                <div style="position:relative;">
+                    <input type="text" value="@AIEmbeddingModel"
+                           @onfocus="@(() => { showEmbedSuggestions = colEmbeddingModelsAll.Any(); filteredEmbeddingModels = FilterModels(colEmbeddingModelsAll, AIEmbeddingModel); })"
+                           @onblur="@OnEmbedModelBlur"
+                           @oninput="@OnEmbedModelInput"
+                           placeholder="@AIProviderConfig.GetExampleEmbeddingPlaceholder(AIType)"
+                           class="rz-textbox" style="width:450px;" />
+                    @if (showEmbedSuggestions && filteredEmbeddingModels.Any())
+                    {
+                        <div style="position:absolute; z-index:999; width:450px; max-height:200px; overflow-y:auto; background:var(--rz-base-background-color, #fff); border:1px solid var(--rz-border-color, #ccc); border-radius:4px; box-shadow:0 4px 12px rgba(0,0,0,0.15);">
+                            @foreach (var model in filteredEmbeddingModels.Take(30))
+                            {
+                                <div @onmousedown="@(() => SelectEmbedModel(model))"
+                                     style="padding:6px 10px; cursor:pointer; font-size:13px; border-bottom:1px solid var(--rz-border-color, #eee);"
+                                     onmouseover="this.style.backgroundColor='var(--rz-secondary-lighter, #f0f0f0)'"
+                                     onmouseout="this.style.backgroundColor='transparent'">
+                                    <span>@model.ModelId</span>
+                                    @if (!string.IsNullOrEmpty(model.PricingDisplay))
+                                    {
+                                        <span style="float:right; color:var(--rz-text-secondary-color, #888); font-size:12px;">@model.PricingDisplay</span>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </RadzenFormField>
+            @if (!string.IsNullOrEmpty(AIProviderConfig.GetModelsPageUrl(AIType)))
             {
-                @if (AIType == "OpenAI")
-                {
-                    <RadzenButton Text="An OpenAI API Key is required (Click here to get one)" ButtonStyle="ButtonStyle.Secondary"
-                                  Click="GetAPIKey"
-                                  Style="margin-bottom: 10px; width: 500px" />
-                }
-                else if (AIType == "Azure OpenAI")
-                {
-                    <RadzenButton Text="An Azure OpenAI API Key is required (Click here to get one)" ButtonStyle="ButtonStyle.Secondary"
-                                  Click="GetAzureAPIKey"
-                                  Style="margin-bottom: 10px; width: 500px" />
-                }
+                <a href="@AIProviderConfig.GetModelsPageUrl(AIType)" target="_blank" style="font-size:12px; margin-top:-6px;">Browse available models</a>
+            }
+            @if (!IsSettingsEntered && !string.IsNullOrEmpty(AIProviderConfig.GetApiKeyUrl(AIType)))
+            {
+                <RadzenButton Text="@($"A {AIProviderConfig.GetProviderDisplayLabel(AIType)} API Key is required (Click here to get one)")"
+                              ButtonStyle="ButtonStyle.Secondary"
+                              Click="@(async () => await JSRuntime.InvokeVoidAsync("open", AIProviderConfig.GetApiKeyUrl(AIType)))"
+                              Style="margin-bottom: 10px; width: 500px" />
             }
             else
             {
@@ -63,12 +124,26 @@
         </RadzenStack>
     </RadzenColumn>
 </RadzenRow>
+</ChildContent>
+<ErrorContent Context="ex">
+    <div style="color:red; padding:20px; border:1px solid red; margin:10px; white-space:pre-wrap; font-family:monospace; font-size:12px;">
+        <h4>Error Details</h4>
+        <p><strong>@ex.GetType().FullName</strong>: @ex.Message</p>
+        <p>@ex.StackTrace</p>
+        @if (ex.InnerException != null)
+        {
+            <p><strong>Inner:</strong> @ex.InnerException.Message</p>
+            <p>@ex.InnerException.StackTrace</p>
+        }
+        <RadzenButton Text="Dismiss" Click="@(() => errorBoundary?.Recover())" ButtonStyle="ButtonStyle.Warning" Style="margin-top:10px;" />
+    </div>
+</ErrorContent>
+</ErrorBoundary>
 @code {
     [Parameter] public EventCallback SettingsChanged { get; set; }
+    ErrorBoundary errorBoundary;
     OrchestratorMethods OrchestratorMethods;
     Variant variant = Variant.Outlined;
-
-    string DefaultAIModel = "gpt-5-mini";
 
     string Organization = "";
     string ApiKey = "";
@@ -78,19 +153,19 @@
     string AIEmbeddingModel = "";
     string ApiVersion = "";
 
-    List<string> colAITypes = new List<string>()
-                {
-                   "OpenAI","Azure OpenAI"
-                };
+    List<string> colAITypes = AIProviderConfig.AllProviders;
 
-    List<string> colModels = new List<string>()
-                {
-                   "gpt-4o","gpt-4.1","gpt-5-mini","gpt-5"
-                };
+    List<AIStoryBuilderModel> colChatModelsAll = new List<AIStoryBuilderModel>();
+    List<AIStoryBuilderModel> filteredChatModels = new List<AIStoryBuilderModel>();
+    bool showChatSuggestions = false;
+
+    List<AIStoryBuilderModel> colEmbeddingModelsAll = new List<AIStoryBuilderModel>();
+    List<AIStoryBuilderModel> filteredEmbeddingModels = new List<AIStoryBuilderModel>();
+    bool showEmbedSuggestions = false;
 
     bool IsSettingsEntered = false;
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
         SettingsService.LoadSettings();
 
@@ -104,31 +179,26 @@
         ApiVersion = SettingsService.ApiVersion;
         AIEmbeddingModel = SettingsService.AIEmbeddingModel;
 
-        if (ApiKey.Length > 1)
+        if (string.IsNullOrEmpty(AIEmbeddingModel))
         {
-            IsSettingsEntered = true;
+            AIEmbeddingModel = AIProviderConfig.GetDefaultEmbeddingModel(AIType);
         }
-        else
+
+        IsSettingsEntered = ApiKey.Length > 1;
+
+        await LoadChatModels();
+        await LoadEmbeddingModels();
+    }
+
+    private async Task OnApiKeyChanged(string value)
+    {
+        ApiKey = value ?? "";
+        IsSettingsEntered = !string.IsNullOrWhiteSpace(ApiKey);
+        if (CanFetchModels() && !colChatModelsAll.Any())
         {
-            IsSettingsEntered = false;
+            await LoadChatModels();
+            await LoadEmbeddingModels();
         }
-    }
-
-    private async Task GetAPIKey()
-    {
-        // Open a new window to the OpenAI API Key page
-        await JSRuntime.InvokeVoidAsync("open", "https://platform.openai.com/account/api-keys");
-    }
-
-    private async Task GetAzureAPIKey()
-    {
-        // Open a new window to the Azure OpenAI API Key page
-        await JSRuntime.InvokeVoidAsync("open", "https://learn.microsoft.com/en-us/azure/ai-services/openai/how-to/create-resource?pivots=web-portal");
-    }
-
-    private void APIKeyDetection(KeyboardEventArgs args)
-    {
-        IsSettingsEntered = true;
     }
 
     private async Task SettingsSave()
@@ -148,10 +218,8 @@
                 return;
             }
 
-            // Update Settings
             await SettingsService.SaveSettings(Organization, ApiKey, AIModel, AIType, Endpoint, ApiVersion, AIEmbeddingModel);
 
-            // Test API Key
             var result = await OrchestratorMethods.TestAccess(AIModel);
 
             NotificationService.Notify(new NotificationMessage
@@ -162,7 +230,6 @@
                     Duration = 4000
                 });
 
-            // Notify parent that settings have changed
             await SettingsChanged.InvokeAsync();
         }
         catch (Exception ex)
@@ -177,12 +244,103 @@
         }
     }
 
-    private void ChangeAIType(dynamic paramAIType)
+    private async Task ChangeAIType(dynamic paramAIType)
     {
-        // Set the default model based on the AI Type
-        if(paramAIType == "OpenAI")
+        AIModel = "";
+        AIEmbeddingModel = "";
+        Endpoint = AIProviderConfig.GetDefaultEndpoint(paramAIType);
+
+        await LoadChatModels();
+        await LoadEmbeddingModels();
+    }
+
+    private bool CanFetchModels()
+    {
+        if (AIType == AIProviderConfig.OpenAI) return ApiKey.Length > 1;
+        if (AIProviderConfig.IsOpenAICompatibleProvider(AIType))
+            return !string.IsNullOrWhiteSpace(Endpoint) || !string.IsNullOrWhiteSpace(AIProviderConfig.GetDefaultEndpoint(AIType));
+        return false;
+    }
+
+    private async Task LoadChatModels()
+    {
+        colChatModelsAll = new List<AIStoryBuilderModel>();
+        filteredChatModels = new List<AIStoryBuilderModel>();
+        showChatSuggestions = false;
+        if (AIType == AIProviderConfig.AzureOpenAI) return;
+        if (!CanFetchModels()) return;
+        try
         {
-            AIModel = DefaultAIModel;
+            colChatModelsAll = await OrchestratorMethods.ListChatModelsAsync(AIType);
         }
+        catch
+        {
+            colChatModelsAll = new List<AIStoryBuilderModel>();
+        }
+        filteredChatModels = colChatModelsAll;
+    }
+
+    private async Task LoadEmbeddingModels()
+    {
+        colEmbeddingModelsAll = new List<AIStoryBuilderModel>();
+        filteredEmbeddingModels = new List<AIStoryBuilderModel>();
+        showEmbedSuggestions = false;
+        if (!CanFetchModels()) return;
+        try
+        {
+            colEmbeddingModelsAll = await OrchestratorMethods.ListEmbeddingModelsAsync(AIType);
+        }
+        catch
+        {
+            colEmbeddingModelsAll = new List<AIStoryBuilderModel>();
+        }
+        filteredEmbeddingModels = colEmbeddingModelsAll;
+    }
+
+    private void OnChatModelInput(ChangeEventArgs e)
+    {
+        AIModel = e.Value?.ToString() ?? "";
+        filteredChatModels = FilterModels(colChatModelsAll, AIModel);
+        showChatSuggestions = colChatModelsAll.Any();
+    }
+
+    private void SelectChatModel(AIStoryBuilderModel model)
+    {
+        AIModel = model.ModelId;
+        showChatSuggestions = false;
+    }
+
+    private async Task OnChatModelBlur()
+    {
+        await Task.Delay(200);
+        showChatSuggestions = false;
+    }
+
+    private void OnEmbedModelInput(ChangeEventArgs e)
+    {
+        AIEmbeddingModel = e.Value?.ToString() ?? "";
+        filteredEmbeddingModels = FilterModels(colEmbeddingModelsAll, AIEmbeddingModel);
+        showEmbedSuggestions = colEmbeddingModelsAll.Any();
+    }
+
+    private void SelectEmbedModel(AIStoryBuilderModel model)
+    {
+        AIEmbeddingModel = model.ModelId;
+        showEmbedSuggestions = false;
+    }
+
+    private async Task OnEmbedModelBlur()
+    {
+        await Task.Delay(200);
+        showEmbedSuggestions = false;
+    }
+
+    private static List<AIStoryBuilderModel> FilterModels(List<AIStoryBuilderModel> all, string filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter)) return all;
+        return all.Where(m =>
+            (m.ModelId ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase)
+            || (m.ModelName ?? "").Contains(filter, StringComparison.OrdinalIgnoreCase)
+        ).ToList();
     }
 }

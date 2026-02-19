@@ -1,4 +1,4 @@
-﻿@using AIStoryBuilders.AI
+@using AIStoryBuilders.AI
 @using AIStoryBuilders.Model;
 @using AIStoryBuilders.Models;
 @using AIStoryBuilders.Services;
@@ -43,20 +43,21 @@
 
     protected override async Task OnInitializedAsync()
     {
-        if (SettingsService.AIType == "OpenAI")
+        try
         {
-            colAIStoryBuilderModel = await OrchestratorMethods.ListAllModelsAsync();
+            colAIStoryBuilderModel = await OrchestratorMethods.ListChatModelsAsync(SettingsService.AIType);
         }
-        else
+        catch
         {
-            AIStoryBuilderModel objAIStoryBuilderModel = new AIStoryBuilderModel();
-            objAIStoryBuilderModel.ModelId = SettingsService.AIModel;
-            objAIStoryBuilderModel.ModelName = SettingsService.AIModel;
+            colAIStoryBuilderModel = new List<AIStoryBuilderModel>();
+        }
 
-            colAIStoryBuilderModel = new List<AIStoryBuilderModel>()
-                {
-                    objAIStoryBuilderModel
-                };
+        if (!colAIStoryBuilderModel.Any())
+        {
+            colAIStoryBuilderModel = new List<AIStoryBuilderModel>
+            {
+                new AIStoryBuilderModel { ModelId = SettingsService.AIModel, ModelName = SettingsService.AIModel }
+            };
         }
 
         // Set the default AI Model
