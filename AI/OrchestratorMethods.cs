@@ -45,28 +45,27 @@ namespace AIStoryBuilders.AI
         {
             IEmbeddingGenerator<string, Embedding<float>> generator;
 
-            // Determine the service type
-            OpenAIServiceType serviceType = SettingsService.AIType == "OpenAI" ? OpenAIServiceType.OpenAI : OpenAIServiceType.AzureOpenAI;
-
-            if (serviceType == OpenAIServiceType.OpenAI)
+            if (SettingsService.AIType == AIProviderConfig.OpenAI)
             {
-                // Using OpenAI
                 var openAIClient = new OpenAIClient(SettingsService.ApiKey);
-                generator = openAIClient.AsEmbeddingGenerator("text-embedding-ada-002");
+                generator = openAIClient.AsEmbeddingGenerator(SettingsService.AIEmbeddingModel);
             }
-            else // OpenAIServiceType.AzureOpenAI
+            else if (AIProviderConfig.IsOpenAICompatibleProvider(SettingsService.AIType))
             {
-                // Using Azure OpenAI
+                var options = new OpenAIClientOptions { Endpoint = new Uri(SettingsService.Endpoint) };
+                var openAIClient = new OpenAIClient(new ApiKeyCredential(SettingsService.ApiKey), options);
+                generator = openAIClient.AsEmbeddingGenerator(SettingsService.AIEmbeddingModel);
+            }
+            else
+            {
                 var azureClient = new AzureOpenAIClient(new Uri(SettingsService.Endpoint), new AzureKeyCredential(SettingsService.ApiKey));
                 generator = azureClient.AsEmbeddingGenerator(SettingsService.AIEmbeddingModel);
             }
 
             var embeddings = await generator.GenerateAsync(new[] { EmbeddingContent });
 
-            // Get embeddings as an array of floats
             var embeddingVectors = embeddings[0].Vector.ToArray();
 
-            // Convert the floats to a single string
             var VectorsToSave = "[" + string.Join(",", embeddingVectors) + "]";
 
             if (Combine)
@@ -85,26 +84,26 @@ namespace AIStoryBuilders.AI
         {
             IEmbeddingGenerator<string, Embedding<float>> generator;
 
-            // Determine the service type
-            OpenAIServiceType serviceType = SettingsService.AIType == "OpenAI" ? OpenAIServiceType.OpenAI : OpenAIServiceType.AzureOpenAI;
-
-            if (serviceType == OpenAIServiceType.OpenAI)
+            if (SettingsService.AIType == AIProviderConfig.OpenAI)
             {
-                // Using OpenAI
                 var openAIClient = new OpenAIClient(SettingsService.ApiKey);
-                generator = openAIClient.AsEmbeddingGenerator("text-embedding-ada-002");
+                generator = openAIClient.AsEmbeddingGenerator(SettingsService.AIEmbeddingModel);
             }
-            else // OpenAIServiceType.AzureOpenAI
+            else if (AIProviderConfig.IsOpenAICompatibleProvider(SettingsService.AIType))
             {
-                // Using Azure OpenAI
+                var options = new OpenAIClientOptions { Endpoint = new Uri(SettingsService.Endpoint) };
+                var openAIClient = new OpenAIClient(new ApiKeyCredential(SettingsService.ApiKey), options);
+                generator = openAIClient.AsEmbeddingGenerator(SettingsService.AIEmbeddingModel);
+            }
+            else
+            {
                 var azureClient = new AzureOpenAIClient(new Uri(SettingsService.Endpoint), new AzureKeyCredential(SettingsService.ApiKey));
                 generator = azureClient.AsEmbeddingGenerator(SettingsService.AIEmbeddingModel);
             }
 
             var embeddings = await generator.GenerateAsync(new[] { EmbeddingContent });
 
-            // Get embeddings as an array of floats
-            var embeddingVectors = embeddings[0].Vector.ToArray();          
+            var embeddingVectors = embeddings[0].Vector.ToArray();
 
             return embeddingVectors;
         }
@@ -129,7 +128,7 @@ namespace AIStoryBuilders.AI
 
             ApiKeyCredential apiKeyCredential = new ApiKeyCredential(ApiKey);
 
-            if (SettingsService.AIType == "OpenAI")
+            if (SettingsService.AIType == AIProviderConfig.OpenAI)
             {
                 OpenAIClientOptions options = new OpenAIClientOptions();
                 options.OrganizationId = Organization;
@@ -139,7 +138,17 @@ namespace AIStoryBuilders.AI
                     apiKeyCredential, options)
                     .AsChatClient(AIModel);
             }
-            else // Azure OpenAI"
+            else if (AIProviderConfig.IsOpenAICompatibleProvider(SettingsService.AIType))
+            {
+                OpenAIClientOptions options = new OpenAIClientOptions();
+                options.Endpoint = new Uri(Endpoint);
+                options.NetworkTimeout = TimeSpan.FromSeconds(520);
+
+                return new OpenAIClient(
+                    apiKeyCredential, options)
+                    .AsChatClient(AIModel);
+            }
+            else
             {
                 AzureOpenAIClientOptions options = new AzureOpenAIClientOptions();
                 options.NetworkTimeout = TimeSpan.FromSeconds(520);
@@ -164,7 +173,7 @@ namespace AIStoryBuilders.AI
 
             ApiKeyCredential apiKeyCredential = new ApiKeyCredential(ApiKey);
 
-            if (SettingsService.AIType == "OpenAI")
+            if (SettingsService.AIType == AIProviderConfig.OpenAI)
             {
                 OpenAIClientOptions options = new OpenAIClientOptions();
                 options.OrganizationId = Organization;
@@ -174,7 +183,17 @@ namespace AIStoryBuilders.AI
                     apiKeyCredential, options)
                     .AsChatClient(AIModel);
             }
-            else // Azure OpenAI
+            else if (AIProviderConfig.IsOpenAICompatibleProvider(SettingsService.AIType))
+            {
+                OpenAIClientOptions options = new OpenAIClientOptions();
+                options.Endpoint = new Uri(Endpoint);
+                options.NetworkTimeout = TimeSpan.FromSeconds(520);
+
+                return new OpenAIClient(
+                    apiKeyCredential, options)
+                    .AsChatClient(AIEmbeddingModel);
+            }
+            else
             {
                 AzureOpenAIClientOptions options = new AzureOpenAIClientOptions();
                 options.NetworkTimeout = TimeSpan.FromSeconds(520);
@@ -305,7 +324,7 @@ namespace AIStoryBuilders.AI
 
         #region public string ExtractJson(string json)
         /// <summary>
-        /// Extracts the JSON object from a Markdown code block (```json … ```).
+        /// Extracts the JSON object from a Markdown code block (```json ? ```).
         /// If no fenced block is found, returns the input unchanged.
         /// </summary>
         public static string ExtractJson(string json)

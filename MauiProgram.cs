@@ -1,4 +1,4 @@
-﻿//
+//
 // AIStoryBuilders.com
 // Copyright (c) 2024
 // by Michael Washington
@@ -150,19 +150,19 @@ namespace AIStoryBuilders
             {
                 using (var streamWriter = new StreamWriter(filePath))
                 {
+                    var defaultModel = AIProviderConfig.GetDefaultModel(AIProviderConfig.OpenAI);
+                    var defaultEmbed = AIProviderConfig.GetDefaultEmbeddingModel(AIProviderConfig.OpenAI);
                     streamWriter.WriteLine(
-                    """
-                        {
-                          "OpenAIServiceOptions": {
-                            "Organization": "",
-                            "ApiKey": ""
-                          },
-                          "ApplicationSettings": {
-                            "AIModel": "gpt-5-mini"
-                          }
-                        }
-                        """
-                    );
+                    $@"{{
+  ""OpenAIServiceOptions"": {{
+    ""Organization"": """",
+    ""ApiKey"": """"
+  }},
+  ""ApplicationSettings"": {{
+    ""AIModel"": ""{defaultModel}"",
+    ""AIEmbeddingModel"": ""{defaultEmbed}""
+  }}
+}}");
                 }
             }
 

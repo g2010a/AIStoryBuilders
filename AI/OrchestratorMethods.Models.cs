@@ -1,4 +1,4 @@
-﻿using AIStoryBuilders.Model;
+using AIStoryBuilders.Model;
 using AIStoryBuilders.Models;
 using AIStoryBuilders.Models.JSON;
 using Microsoft.Extensions.AI;
@@ -65,52 +65,168 @@ namespace AIStoryBuilders.AI
         }
         #endregion
 
-        #region public async Task<List<AIStoryBuilderModel>> ListAllModelsAsync()
-        public async Task<List<AIStoryBuilderModel>> ListAllModelsAsync()
+        public async Task<List<AIStoryBuilderModel>> ListChatModelsAsync(string aiType)
         {
-            List<AIStoryBuilderModel> colAIStoryBuilderModel = new List<AIStoryBuilderModel>();
-
-            AIStoryBuilderModel objAIStoryBuilderModelGPT5Mini = new AIStoryBuilderModel();
-            objAIStoryBuilderModelGPT5Mini.ModelId = "gpt-5-mini";
-            objAIStoryBuilderModelGPT5Mini.ModelName = "gpt-5-mini";
-
-            colAIStoryBuilderModel.Add(objAIStoryBuilderModelGPT5Mini);
-
-            AIStoryBuilderModel objAIStoryBuilderModelGPT5 = new AIStoryBuilderModel();
-            objAIStoryBuilderModelGPT5.ModelId = "gpt-5";
-            objAIStoryBuilderModelGPT5.ModelName = "gpt-5";
-
-            colAIStoryBuilderModel.Add(objAIStoryBuilderModelGPT5);
-
-            AIStoryBuilderModel objAIStoryBuilderModelGPT4 = new AIStoryBuilderModel();
-            objAIStoryBuilderModelGPT4.ModelId = "gpt-4o";
-            objAIStoryBuilderModelGPT4.ModelName = "gpt-4o";
-
-            colAIStoryBuilderModel.Add(objAIStoryBuilderModelGPT4);
-
-            AIStoryBuilderModel objAIStoryBuilderModelGPT41 = new AIStoryBuilderModel();
-            objAIStoryBuilderModelGPT41.ModelId = "GPT-4.1";
-            objAIStoryBuilderModelGPT41.ModelName = "GPT-4.1";
-
-            colAIStoryBuilderModel.Add(objAIStoryBuilderModelGPT41);
-
-            AIStoryBuilderModel objAIStoryBuilderModelGPT3 = new AIStoryBuilderModel();
-            objAIStoryBuilderModelGPT3.ModelId = "gpt-3.5-turbo";
-            objAIStoryBuilderModelGPT3.ModelName = "GPT-3.5";
-
-            colAIStoryBuilderModel.Add(objAIStoryBuilderModelGPT3);
-
-            // Fetch the list of the FineTune models
-            var models = await ListFineTunedModelsAsync();
-
-            if (models.Count > 0)
-            {
-                colAIStoryBuilderModel.AddRange(models);
-            }
-
-            return colAIStoryBuilderModel;
+            if (aiType == AIProviderConfig.OpenAI)
+                return await ListOpenAIChatModelsAsync();
+            if (AIProviderConfig.IsOpenAICompatibleProvider(aiType))
+                return await ListRouterChatModelsAsync(aiType);
+            return new List<AIStoryBuilderModel>();
         }
-        #endregion
+
+        private async Task<List<AIStoryBuilderModel>> ListOpenAIChatModelsAsync()
+        {
+            var fetcher = new OpenAiModelFetcher(SettingsService.ApiKey);
+            var response = await fetcher.GetModelsAsync();
+            var chat = response.Data
+                .Where(m => !string.IsNullOrEmpty(m.Id) && !m.Id.Contains("embedding", StringComparison.OrdinalIgnoreCase))
+                .Select(m => new AIStoryBuilderModel { ModelId = m.Id ?? "", ModelName = m.Id ?? "" })
+                .OrderBy(m => m.ModelId)
+                .ToList();
+            var fineTuned = ExtractFineTunedModels(response);
+            foreach (var ft in fineTuned.Where(ft => !chat.Any(c => c.ModelId == ft.ModelId)))
+                chat.Add(ft);
+            var defaultId = AIProviderConfig.GetDefaultModel(AIProviderConfig.OpenAI);
+            var defaultFirst = chat.FirstOrDefault(c => c.ModelId == defaultId);
+            if (defaultFirst != null && chat.Count > 1)
+            {
+                chat.Remove(defaultFirst);
+                chat.Insert(0, defaultFirst);
+            }
+            return chat;
+        }
+
+        private List<AIStoryBuilderModel> ExtractFineTunedModels(OpenAiModelsResponse response)
+        {
+            DatabaseService.LoadDatabase();
+            var colDatabase = DatabaseService.colAIStoryBuildersDatabase;
+
+            return response.Data
+                .Where(m => !m.OwnedBy.Contains("openai")
+                    && !m.OwnedBy.Contains("system")
+                    && !m.Id.Contains("-step-"))
+                .Select(m => new AIStoryBuilderModel
+                {
+                    ModelId = m.Id,
+                    ModelName = colDatabase.TryGetValue(m.Id, out var alias) ? alias : m.Id
+                })
+                .ToList();
+        }
+
+        private async Task<List<AIStoryBuilderModel>> ListRouterChatModelsAsync(string aiType)
+        {
+            var baseUrl = AIProviderConfig.GetDefaultEndpoint(aiType);
+            if (string.IsNullOrEmpty(baseUrl))
+                baseUrl = SettingsService.Endpoint;
+            if (string.IsNullOrEmpty(baseUrl)) return new List<AIStoryBuilderModel>();
+            var fetcher = new RouterModelsFetcher(baseUrl, SettingsService.ApiKey);
+            var response = await fetcher.GetModelsAsync();
+            if (response?.Data == null) return new List<AIStoryBuilderModel>();
+            var defaultId = AIProviderConfig.GetDefaultModel(aiType);
+            var list = response.Data
+                .Where(m => !string.IsNullOrEmpty(m.Id))
+                .Where(m => m.Architecture == null
+                    || m.Architecture.OutputModalities?.Contains("text", StringComparer.OrdinalIgnoreCase) == true
+                    || (m.Architecture.Modality != null
+                        && m.Architecture.Modality.Contains("text", StringComparison.OrdinalIgnoreCase)
+                        && !m.Architecture.Modality.Contains("embedding", StringComparison.OrdinalIgnoreCase)))
+                .Select(m =>
+                {
+                    var pricing = RouterModelsFetcher.FormatPricing(m);
+                    var name = string.IsNullOrEmpty(m.Name) ? (m.Id ?? "") : m.Name;
+                    var modelName = string.IsNullOrEmpty(pricing) ? name : $"{name} — {pricing}";
+                    return new AIStoryBuilderModel
+                    {
+                        ModelId = m.Id ?? "",
+                        ModelName = modelName ?? "",
+                        PricingDisplay = pricing
+                    };
+                })
+                .OrderBy(m => m.ModelId)
+                .ToList();
+            var defaultFirst = list.FirstOrDefault(c => c.ModelId == defaultId);
+            if (defaultFirst != null && list.Count > 1)
+            {
+                list.Remove(defaultFirst);
+                list.Insert(0, defaultFirst);
+            }
+            return list;
+        }
+
+        public async Task<List<AIStoryBuilderModel>> ListEmbeddingModelsAsync(string aiType)
+        {
+            if (aiType == AIProviderConfig.OpenAI)
+                return await ListOpenAIEmbeddingModelsAsync();
+            if (AIProviderConfig.IsOpenAICompatibleProvider(aiType))
+                return await ListRouterEmbeddingModelsAsync(aiType);
+            return new List<AIStoryBuilderModel>();
+        }
+
+        private async Task<List<AIStoryBuilderModel>> ListOpenAIEmbeddingModelsAsync()
+        {
+            var fetcher = new OpenAiModelFetcher(SettingsService.ApiKey);
+            var models = await fetcher.GetModelsAsync();
+            return models.Data
+                .Where(m => !string.IsNullOrEmpty(m.Id) && m.Id.Contains("embedding", StringComparison.OrdinalIgnoreCase))
+                .Select(m => new AIStoryBuilderModel { ModelId = m.Id ?? "", ModelName = m.Id ?? "" })
+                .OrderBy(m => m.ModelId)
+                .ToList();
+        }
+
+        private async Task<List<AIStoryBuilderModel>> ListRouterEmbeddingModelsAsync(string aiType)
+        {
+            var baseUrl = AIProviderConfig.GetDefaultEndpoint(aiType);
+            if (string.IsNullOrEmpty(baseUrl))
+                baseUrl = SettingsService.Endpoint;
+            if (string.IsNullOrEmpty(baseUrl)) return new List<AIStoryBuilderModel>();
+            var fetcher = new RouterModelsFetcher(baseUrl, SettingsService.ApiKey);
+
+            try
+            {
+                var response = await fetcher.GetEmbeddingModelsAsync();
+                var list = ToEmbeddingModelList(response);
+                if (list.Count > 0) return list;
+            }
+            catch { }
+
+            try
+            {
+                var response = await fetcher.GetModelsAsync();
+                var list = ToEmbeddingModelList(response);
+                if (list.Count > 0) return list;
+            }
+            catch { }
+
+            return new List<AIStoryBuilderModel>();
+        }
+
+        private static List<AIStoryBuilderModel> ToEmbeddingModelList(RouterModelsResponse response)
+        {
+            if (response?.Data == null) return new List<AIStoryBuilderModel>();
+            return response.Data
+                .Where(m => !string.IsNullOrEmpty(m.Id))
+                .Where(m => (m.Architecture?.Modality != null && m.Architecture.Modality.IndexOf("embedding", StringComparison.OrdinalIgnoreCase) >= 0)
+                    || (m.Id?.IndexOf("embed", StringComparison.OrdinalIgnoreCase) >= 0))
+                .Select(m =>
+                {
+                    var pricing = RouterModelsFetcher.FormatPricing(m);
+                    var name = string.IsNullOrEmpty(m.Name) ? (m.Id ?? "") : m.Name;
+                    var modelName = string.IsNullOrEmpty(pricing) ? name : $"{name} — {pricing}";
+                    return new AIStoryBuilderModel
+                    {
+                        ModelId = m.Id ?? "",
+                        ModelName = modelName ?? "",
+                        PricingDisplay = pricing
+                    };
+                })
+                .OrderBy(m => m.ModelId)
+                .ToList();
+        }
+
+        public async Task<List<AIStoryBuilderModel>> ListEmbeddingModelsAsync()
+        {
+            return await ListEmbeddingModelsAsync(SettingsService.AIType);
+        }
 
         #region public async Task UpdateModelNameAsync(AIStoryBuilderModel paramaModel)
         public async Task UpdateModelNameAsync(AIStoryBuilderModel paramaModel)

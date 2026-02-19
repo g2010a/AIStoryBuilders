@@ -1,3 +1,4 @@
+using AIStoryBuilders.AI;
 using Newtonsoft.Json;
 using OpenAI.Files;
 
@@ -49,6 +50,11 @@ namespace AIStoryBuilders.Model
             Endpoint = AIStoryBuildersSettingsObject.ApplicationSettings.Endpoint;
             ApiVersion = AIStoryBuildersSettingsObject.ApplicationSettings.ApiVersion;
             AIEmbeddingModel = AIStoryBuildersSettingsObject.ApplicationSettings.AIEmbeddingModel;
+
+            if (string.IsNullOrEmpty(AIEmbeddingModel))
+            {
+                AIEmbeddingModel = AIProviderConfig.GetDefaultEmbeddingModel(AIType);
+            }
         }
 
         public async Task SaveSettings(string paramOrganization, string paramApiKey, string paramAIModel, string paramAIType, string paramEndpoint, string paramApiVersion, string paramAIEmbeddingModel)
